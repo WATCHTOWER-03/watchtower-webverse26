@@ -1,25 +1,268 @@
 import React, { useState } from "react";
 
+const MULTI_PART_TLDS = new Set([
+  "co.in",
+  "org.in",
+  "net.in",
+  "gov.in",
+  "ac.in",
+  "nic.in",
+  "res.in",
+  "co.uk",
+  "org.uk",
+  "gov.uk",
+  "ac.uk",
+  "com.au",
+  "net.au",
+  "org.au",
+  "co.nz",
+  "co.za",
+  "com.br",
+  "com.sg",
+  "com.my",
+]);
+
+const TRUSTED_BRAND_KEYWORDS = [
+  "sbi",
+  "hdfc",
+  "icici",
+  "axis",
+  "kotak",
+  "pnb",
+  "bob",
+  "canara",
+  "indusind",
+  "yesbank",
+  "idfc",
+  "rbi",
+  "npci",
+  "upi",
+  "bhim",
+  "paytm",
+  "phonepe",
+  "gpay",
+  "googlepay",
+  "paypal",
+  "amazon",
+  "flipkart",
+  "google",
+  "apple",
+  "microsoft",
+  "uidai",
+  "aadhaar",
+  "irctc",
+  "epfo",
+  "bank",
+];
+
+/**
+ * Safely normalizes defanged and percent-encoded URL candidates without throwing.
+ */
+export function normalizeUrlCandidate(rawInput = "") {
+  let normalized = String(rawInput || "");
+
+  // 1. Convert defanged schemes hxxp:// and hxxps:// (case-insensitive)
+  normalized = normalized
+    .replace(/\bhxxps:\/\//gi, "https://")
+    .replace(/\bhxxp:\/\//gi, "http://");
+
+  // 2. Replace defanged dot notations ([.], (.), {.}) with standard dots
+  normalized = normalized.replace(/\[\.\]|\(\.\)|\{\.\}/g, ".");
+
+  // 3. Decode percent-encoded characters token-by-token inside try/catch
+  normalized = normalized.replace(
+    /(?:https?:\/\/[^\s"'<>]+|[^\s"'<>]*%[0-9a-f]{2}[^\s"'<>]*)/gi,
+    (token) => {
+      try {
+        return decodeURIComponent(token);
+      } catch {
+        try {
+          return token
+            .replace(/%2f/gi, "/")
+            .replace(/%3a/gi, ":")
+            .replace(/%40/gi, "@")
+            .replace(/%3f/gi, "?")
+            .replace(/%3d/gi, "=")
+            .replace(/%26/gi, "&");
+        } catch {
+          return token;
+        }
+      }
+    }
+  );
+
+  return normalized;
+}
+
+function extractUrlTokens(text = "") {
+  const matches =
+    text.match(
+      /(?:https?:\/\/[^\s"'<>]+|\[[0-9a-f:]+\](?::\d+)?(?:\/[^\s"'<>]*)?|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s"'<>]*)?)/gi
+    ) || [];
+
+  return matches.map((token) =>
+    token.endsWith("]") ? token : token.replace(/[.,);!?]+$/, "")
+  );
+}
+
+function extractHostname(urlToken = "") {
+  try {
+    const withScheme = /^https?:\/\//i.test(urlToken)
+      ? urlToken
+      : `http://${urlToken}`;
+    const parsed = new URL(withScheme);
+    return parsed.hostname.toLowerCase();
+  } catch {
+    const withoutScheme = urlToken.replace(/^https?:\/\//i, "");
+    const authority = withoutScheme.split(/[/?#]/)[0] || "";
+    const hostPort = authority.includes("@")
+      ? authority.split("@").pop()
+      : authority;
+    if (hostPort.startsWith("[")) {
+      const endBracket = hostPort.indexOf("]");
+      return endBracket !== -1
+        ? hostPort.slice(0, endBracket + 1).toLowerCase()
+        : hostPort.toLowerCase();
+    }
+    return (hostPort.split(":")[0] || "").toLowerCase();
+  }
+}
+
+function isValidIpv4(host = "") {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((part) => {
+    if (!/^\d{1,3}$/.test(part)) return false;
+    const num = Number(part);
+    return num >= 0 && num <= 255;
+  });
+}
+
+function isIpv6Host(host = "") {
+  const bare = host.replace(/^\[|\]$/g, "");
+  return bare.includes(":") && /^[0-9a-f:]+$/i.test(bare);
+}
+
+function splitRegistrableDomain(hostname = "") {
+  const cleanHost = hostname.replace(/\.+$/, "").toLowerCase();
+  if (!cleanHost || isValidIpv4(cleanHost) || isIpv6Host(cleanHost)) {
+    return { subdomain: "", rootDomain: cleanHost };
+  }
+
+  const labels = cleanHost.split(".").filter(Boolean);
+  if (labels.length <= 2) {
+    return { subdomain: "", rootDomain: cleanHost };
+  }
+
+  const lastTwo = labels.slice(-2).join(".");
+  const rootLabelCount =
+    MULTI_PART_TLDS.has(lastTwo) && labels.length >= 3 ? 3 : 2;
+
+  return {
+    subdomain: labels.slice(0, -rootLabelCount).join("."),
+    rootDomain: labels.slice(-rootLabelCount).join("."),
+  };
+}
+
+function findSubdomainBrandSpoofs(normalizedText = "") {
+  const urls = extractUrlTokens(normalizedText);
+  const flagged = [];
+
+  for (const url of urls) {
+    const host = extractHostname(url);
+    const { subdomain, rootDomain } = splitRegistrableDomain(host);
+    if (!subdomain || !rootDomain) continue;
+
+    const matchedBrand = TRUSTED_BRAND_KEYWORDS.find(
+      (brand) => subdomain.includes(brand) && !rootDomain.includes(brand)
+    );
+
+    if (matchedBrand) {
+      flagged.push(`${subdomain}.${rootDomain}`);
+    }
+  }
+
+  return [...new Set(flagged)];
+}
+
 export const RULES = [
+  {
+    id: "defanged_link",
+    points: 2,
+    category: "Phishing",
+    shortTitle: "Defanged / Obfuscated Link Evasion (hxxp / [.])",
+    detail:
+      "The message uses defanged notation such as 'hxxp://' or '[.]' / '(.)' to bypass basic link filters while still instructing victims to copy and open the URL.",
+    test: (rawText) =>
+      /\bhxxps?:\/\//i.test(rawText) ||
+      /[a-z0-9-](?:\[\.\]|\(\.\)|\{\.\})[a-z0-9-]/i.test(rawText),
+    extract: (rawText) =>
+      rawText.match(
+        /(?:\bhxxps?:\/\/[^\s"'<>]+|\b[a-z0-9-]+(?:\[\.\]|\(\.\)|\{\.\})[^\s"'<>]+)/gi
+      ) || [],
+  },
   {
     id: "ip_url",
     points: 3,
     category: "Phishing",
-    shortTitle: "Raw IP Address in URL",
+    shortTitle: "Raw IPv4 / IPv6 Address Host in URL",
     detail:
-      "The link routes directly to a numeric IP address (e.g., 192.168.x.x) instead of an official domain, bypassing standard domain trust checks.",
-    test: (text) => /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(text),
-    extract: (text) => text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || [],
+      "The link routes directly to a bare numeric IPv4 or IPv6 address instead of an official domain name, bypassing standard domain trust checks.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      extractUrlTokens(normalizedText).some((u) => {
+        const host = extractHostname(u);
+        return isValidIpv4(host) || isIpv6Host(host);
+      }),
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      extractUrlTokens(normalizedText).filter((u) => {
+        const host = extractHostname(u);
+        return isValidIpv4(host) || isIpv6Host(host);
+      }),
   },
   {
-    id: "at_symbol",
+    id: "encoded_redirect",
     points: 3,
     category: "Phishing",
-    shortTitle: "'@' Symbol URL Redirection Trick",
+    shortTitle: "Encoded URL Characters, '@' Trick, or Nested Redirect",
     detail:
-      "In URL syntax, browsers treat everything before '@' as user info and navigate to the actual host after '@', masking the true destination.",
-    test: (text) => /https?:\/\/[^\s]*@[^\s]+/i.test(text),
-    extract: (text) => text.match(/https?:\/\/[^\s]*@[^\s]+/gi) || [],
+      "URLs containing percent-encoded delimiters (%2F, %3A, %40), '@' userinfo authority masking, or redirect/url query parameters are frequently used to disguise the final destination.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) => {
+      const hasEncodedDelimiters =
+        /(?:https?:\/\/|hxxps?:\/\/|\b[a-z0-9.-]+\.[a-z]{2,})[^\s"'<>]*%(?:2f|3a|40)/i.test(
+          rawText
+        );
+      const hasAtAuthority = /https?:\/\/[^/\s?#]+@[^\s"'<>]+/i.test(
+        normalizedText
+      );
+      const hasNestedRedirect =
+        /[?&](?:redirect|redirect_uri|redirect_url|url|next|return|return_to|dest|target|goto)=(?:https?:\/\/|\/\/|%2f|www\.)[^\s"'<>]+/i.test(
+          normalizedText
+        );
+      return hasEncodedDelimiters || hasAtAuthority || hasNestedRedirect;
+    },
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) => {
+      const rawEncoded =
+        rawText.match(
+          /(?:https?:\/\/|hxxps?:\/\/|\b[a-z0-9.-]+\.[a-z]{2,})[^\s"'<>]*%(?:2f|3a|40)[^\s"'<>]*/gi
+        ) || [];
+      const normTricks =
+        normalizedText.match(
+          /(?:https?:\/\/[^/\s?#]+@[^\s"'<>]+|[?&](?:redirect|redirect_uri|redirect_url|url|next|return|return_to|dest|target|goto)=(?:https?:\/\/|\/\/|www\.)[^\s"'<>]+)/gi
+        ) || [];
+      return [...rawEncoded, ...normTricks];
+    },
+  },
+  {
+    id: "subdomain_brand_spoof",
+    points: 3,
+    category: "Banking Scam",
+    shortTitle: "Subdomain Brand Spoofing (Mismatched Root Domain)",
+    detail:
+      "A trusted bank or payment brand keyword appears in the left-hand subdomain while the actual registrable root domain on the right belongs to an unrelated domain.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      findSubdomainBrandSpoofs(normalizedText).length > 0,
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      findSubdomainBrandSpoofs(normalizedText),
   },
   {
     id: "risky_tld",
@@ -28,9 +271,12 @@ export const RULES = [
     shortTitle: "High-Abuse Top-Level Domain (.xyz / .top / .tk)",
     detail:
       "The link uses a low-cost extension (.xyz, .top, .tk, .click, .buzz) frequently seen in disposable phishing campaigns.",
-    test: (text) => /\.(xyz|top|tk|ml|ga|cf|click|buzz)(\/|\b|$)/i.test(text),
-    extract: (text) =>
-      text.match(/[a-z0-9.-]+\.(xyz|top|tk|ml|ga|cf|click|buzz)/gi) || [],
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      /\.(xyz|top|tk|ml|ga|cf|click|buzz)(?:\/|\?|#|\b|$)/i.test(normalizedText),
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      normalizedText.match(
+        /[a-z0-9.-]+\.(?:xyz|top|tk|ml|ga|cf|click|buzz)/gi
+      ) || [],
   },
   {
     id: "non_https",
@@ -38,9 +284,11 @@ export const RULES = [
     category: "Phishing",
     shortTitle: "Unencrypted HTTP Link (No HTTPS)",
     detail:
-      "The URL uses plain 'http://' instead of 'https://', meaning traffic is unencrypted and lacks TLS validation.",
-    test: (text) => /\bhttp:\/\//i.test(text),
-    extract: (text) => text.match(/\bhttp:\/\/[^\s]+/gi) || [],
+      "The URL uses plain 'http://' instead of 'https://', meaning traffic is unencrypted and lacks TLS validation—especially risky on login, KYC, OTP, or payment pages.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      /\bhttp:\/\//i.test(normalizedText),
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      normalizedText.match(/\bhttp:\/\/[^\s"'<>]+/gi) || [],
   },
   {
     id: "upi_pin_trap",
@@ -49,12 +297,12 @@ export const RULES = [
     shortTitle: "UPI PIN / Collect Request Trap",
     detail:
       "Legitimate refunds or cashback never require entering a UPI PIN or approving a collect request—doing so debits money from your account.",
-    test: (text) =>
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
       /(enter\s+upi\s+pin|upi\s+pin\s+to\s+receive|collect\s+request|rewards-claim|cashback.*@[a-z]+)/i.test(
-        text
+        normalizedText
       ),
-    extract: (text) =>
-      text.match(
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      normalizedText.match(
         /(enter\s+upi\s+pin|upi\s+pin\s+to\s+receive|collect\s+request|[a-z0-9._-]+@[a-z]+)/gi
       ) || [],
   },
@@ -64,13 +312,13 @@ export const RULES = [
     category: "Banking Scam",
     shortTitle: "Artificial Urgency / Account Block Threat",
     detail:
-      "Phrases like 'KYC expired', 'account blocked', 'Not you?', or 'block instantly' manufacture panic to pressure victims into acting before verifying.",
-    test: (text) =>
+      "Phrases like 'urgent', 'KYC expired', 'account blocked', 'Not you?', or 'block instantly' manufacture panic to pressure victims into acting before verifying.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
       /(urgent|kyc\s*(expired|update|verification|reminder)|account\s*(will\s*be\s*)?(blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|instantly|not\s+you\?|block\s+(now|instantly|immediately)|disconnected\s*tonight)/i.test(
-        text
+        normalizedText
       ),
-    extract: (text) =>
-      text.match(
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      normalizedText.match(
         /(urgent|kyc\s*(?:expired|update|verification|reminder)|account\s*(?:will\s*be\s*)?(?:blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|instantly|not\s+you\?|block\s+(?:now|instantly|immediately)|disconnected\s*tonight)/gi
       ) || [],
   },
@@ -80,39 +328,28 @@ export const RULES = [
     category: "Banking Scam",
     shortTitle: "Suspected Brand Impersonation / Lookalike Spelling",
     detail:
-      "References to major banks or payment brands (SBI, HDFC, ICICI, Axis, PayPal) paired with suspicious hyphenated domains or character substitutions.",
-    test: (text) =>
-      /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update|https?:\/\/[^/\s]*(hdfc|sbi|icici|axis)[^/\s]*-[^/\s]*)/i.test(
-        text
+      "References to major banks or payment brands paired with lookalike spellings or verify/update/block domain patterns.",
+    test: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update)/i.test(
+        normalizedText
       ),
-    extract: (text) =>
-      text.match(
-        /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update|https?:\/\/[^/\s]*(?:hdfc|sbi|icici|axis)[^/\s]*-[^/\s]*)/gi
+    extract: (rawText, normalizedText = normalizeUrlCandidate(rawText)) =>
+      normalizedText.match(
+        /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update)/gi
       ) || [],
-  },
-  {
-    id: "otp_panic_link",
-    points: 3,
-    category: "Banking Scam",
-    shortTitle: "Fake OTP / Unauthorized Transfer Panic Link",
-    detail:
-      "Scammers send fake high-value OTP/NEFT alerts with a 'Not you? Block/Cancel' link to lure victims into phishing pages. Banks never ask you to click a link to block a transaction.",
-    test: (text) =>
-      /(otp|neft|rtgs|imps|debited).*(not\s+you\?|block|cancel).*https?:\/\//is.test(
-        text
-      ),
-    extract: (text) =>
-      text.match(/(not\s+you\?|block\s+\w+|https?:\/\/[^\s]+)/gi) || [],
   },
 ];
 
 export function analyzeContent(rawText) {
   const trimmed = (rawText || "").trim();
-  const normalized = trimmed.replace(/\[\.\]/g, ".");
-  const triggered = RULES.filter((rule) => rule.test(normalized)).map((rule) => ({
-    ...rule,
-    matches: [...new Set(rule.extract(normalized))],
-  }));
+  const normalized = normalizeUrlCandidate(trimmed);
+
+  const triggered = RULES.filter((rule) => rule.test(trimmed, normalized)).map(
+    (rule) => ({
+      ...rule,
+      matches: [...new Set(rule.extract(trimmed, normalized))],
+    })
+  );
 
   const totalScore = triggered.reduce((sum, r) => sum + r.points, 0);
 
@@ -252,7 +489,7 @@ export default function Scanner({ onReportScam, darkMode = true }) {
             }}
             placeholder={
               scanMode === "url"
-                ? "Paste URL to inspect..."
+                ? "Paste URL to inspect (supports http/https, hxxp, [.] defanged links)..."
                 : "Paste SMS, email, or UPI message text to inspect..."
             }
             className={`w-full rounded-xl border p-4 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
@@ -416,9 +653,10 @@ export default function Scanner({ onReportScam, darkMode = true }) {
                   No known phishing patterns matched in the inspected text.
                 </p>
                 <p className="text-xs mt-1 opacity-80">
-                  Checked against raw IP hosts, '@' URL masking, risky TLDs
-                  (.xyz/.top/.tk), unencrypted HTTP, UPI PIN collect traps,
-                  urgency threats, and brand spoofing rules.
+                  Checked against defanged links (hxxp/[.]), raw IPv4/IPv6
+                  hosts, encoded/@/nested redirects, subdomain brand spoofing,
+                  risky TLDs, unencrypted HTTP, UPI PIN traps, and urgency
+                  threats.
                 </p>
               </div>
             ) : (
