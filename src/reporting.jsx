@@ -28,6 +28,225 @@ const FILTER_OPTIONS = [
   "Legitimate",
 ];
 
+function GoldenHourResponder({
+  reportText = "",
+  trackingId = "DRAFT-PREVIEW",
+  category = "UPI Fraud",
+  darkMode = true,
+}) {
+  const [moneyLost, setMoneyLost] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  // Auto-extract Indicators of Compromise (IOCs) from pasted scam text
+  const extractedUpi = [
+    ...new Set(
+      (reportText.match(/[a-zA-Z0-9._-]+@[a-zA-Z]{2,}/g) || []).filter(
+        (v) => !v.includes(".")
+      )
+    ),
+  ];
+
+  const extractedUrls = [
+    ...new Set(
+      reportText.match(
+        /(?:https?|hxxps?):\/\/[^\s"'<>]+|\b[a-z0-9-]+(?:\[\.\]|\(\.\))[a-z0-9.-]+(?:\/[^\s"'<>]*)?/gi
+      ) || []
+    ),
+  ];
+
+  const extractedPhones = [
+    ...new Set(
+      reportText.match(/(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/g) || []
+    ),
+  ];
+
+  const dossierText = [
+    `=== WATCHTOWER CYBER INCIDENT DOSSIER ===`,
+    `Watchtower Case ID: ${trackingId}`,
+    `Category: ${category}`,
+    `Generated: ${new Date().toLocaleString()}`,
+    `Action Route: ${
+      moneyLost
+        ? "FINANCIAL LOSS -> Call 1930 & File on cybercrime.gov.in (NCRP)"
+        : "NO FINANCIAL LOSS -> Report on DoT Chakshu (sancharsaathi.gov.in/sfc)"
+    }`,
+    extractedUpi.length ? `Suspect UPI ID(s): ${extractedUpi.join(", ")}` : null,
+    extractedPhones.length
+      ? `Suspect Phone(s): ${extractedPhones.join(", ")}`
+      : null,
+    extractedUrls.length
+      ? `Suspicious URL(s): ${extractedUrls.join(", ")}`
+      : null,
+    `Raw Scam Evidence:\n"${reportText.trim()}"`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const handleCopyDossier = async () => {
+    try {
+      await navigator.clipboard.writeText(dossierText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      try {
+        const tempArea = document.createElement("textarea");
+        tempArea.value = dossierText;
+        document.body.appendChild(tempArea);
+        tempArea.select();
+        document.execCommand("copy");
+        document.body.removeChild(tempArea);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } catch {
+        setCopied(false);
+      }
+    }
+  };
+
+  return (
+    <section
+      className={`rounded-2xl border-2 p-6 space-y-4 ${
+        moneyLost
+          ? darkMode
+            ? "bg-rose-950/35 border-rose-500/60 text-rose-50"
+            : "bg-rose-50 border-rose-300 text-slate-900"
+          : darkMode
+          ? "bg-[#0c1612] border-emerald-500/50 text-emerald-50"
+          : "bg-emerald-50 border-emerald-300 text-slate-900"
+      }`}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <span className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded bg-rose-600 text-white font-bold">
+            ⚡ Rapid Victim Action Protocol
+          </span>
+          <h4 className="text-base sm:text-lg font-black mt-1.5">
+            {moneyLost
+              ? "Golden Hour Active: Freeze Funds Within 60 Mins"
+              : "Preventive Triage: Report Fraud Attempt to Chakshu"}
+          </h4>
+        </div>
+
+        {/* Loss vs No-Loss Triage Switch */}
+        <div className="flex rounded-xl overflow-hidden border border-emerald-800/60 text-xs font-bold shrink-0">
+          <button
+            type="button"
+            onClick={() => setMoneyLost(true)}
+            className={`px-3 py-2 cursor-pointer transition ${
+              moneyLost ? "bg-rose-600 text-white" : "bg-transparent opacity-70"
+            }`}
+          >
+            💸 Money Debited
+          </button>
+          <button
+            type="button"
+            onClick={() => setMoneyLost(false)}
+            className={`px-3 py-2 cursor-pointer transition ${
+              !moneyLost
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-transparent opacity-70"
+            }`}
+          >
+            🛡️ No Loss Yet
+          </button>
+        </div>
+      </div>
+
+      {/* Auto-Extracted IOC Badges */}
+      {(extractedUpi.length > 0 ||
+        extractedUrls.length > 0 ||
+        extractedPhones.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <span className="opacity-75">Auto-Extracted IOCs:</span>
+          {extractedUpi.map((upi) => (
+            <span
+              key={upi}
+              className="px-2.5 py-1 rounded-lg bg-amber-950/80 text-amber-200 border border-amber-500/40"
+            >
+              UPI: {upi}
+            </span>
+          ))}
+          {extractedPhones.map((ph) => (
+            <span
+              key={ph}
+              className="px-2.5 py-1 rounded-lg bg-amber-950/80 text-amber-200 border border-amber-500/40"
+            >
+              TEL: {ph}
+            </span>
+          ))}
+          {extractedUrls.map((u) => (
+            <span
+              key={u}
+              className="px-2.5 py-1 rounded-lg bg-rose-950/80 text-rose-200 border border-rose-500/40 break-all"
+            >
+              URL: {u}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Official Indian Cyber Response Routing */}
+      {moneyLost ? (
+        <div className="text-xs space-y-1.5 leading-relaxed opacity-95">
+          <p>
+            <strong>1. Dial 1930 Immediately (24×7 Toll-Free):</strong> Share
+            your UTR/Transaction ID and Case <strong>{trackingId}</strong> to
+            trigger a receiving-bank hold.
+          </p>
+          <p>
+            <strong>
+              2. File on NCRP &amp; Notify Bank Within 3 Working Days:
+            </strong>{" "}
+            Submit your formal complaint at{" "}
+            <a
+              href="https://cybercrime.gov.in"
+              target="_blank"
+              rel="noreferrer"
+              className="underline font-bold text-amber-300"
+            >
+              cybercrime.gov.in
+            </a>{" "}
+            and notify your bank within 3 working days to protect zero-liability
+            eligibility.
+          </p>
+        </div>
+      ) : (
+        <div className="text-xs space-y-1.5 leading-relaxed opacity-95">
+          <p>
+            <strong>Report to DoT Chakshu (Within 30 Days):</strong> Since no
+            money was lost, report the caller number, SMS header, or WhatsApp
+            account at{" "}
+            <a
+              href="https://sancharsaathi.gov.in/sfc"
+              target="_blank"
+              rel="noreferrer"
+              className="underline font-bold text-emerald-300"
+            >
+              sancharsaathi.gov.in/sfc
+            </a>{" "}
+            for telecom-level blocking.
+          </p>
+        </div>
+      )}
+
+      <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={handleCopyDossier}
+          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition cursor-pointer"
+        >
+          {copied
+            ? "✓ Complaint Dossier Copied!"
+            : "📋 Copy 1930 / Bank-Ready Dossier"}
+        </button>
+        <span className="text-[11px] font-mono opacity-75">
+          Includes auto-extracted IOCs + {trackingId}
+        </span>
+      </div>
+    </section>
+  );
+}
+
 export default function Reporting({
   prefillData,
   reports = [],
@@ -48,6 +267,8 @@ export default function Reporting({
   const [attachedAutoCheck, setAttachedAutoCheck] = useState(null);
   const [formError, setFormError] = useState("");
   const [submittedId, setSubmittedId] = useState(null);
+  const [lastSubmitted, setLastSubmitted] = useState(null);
+  const [selectedDossierReport, setSelectedDossierReport] = useState(null);
 
   // User-side review request inputs on existing reports
   const [openReviewPromptId, setOpenReviewPromptId] = useState(null);
@@ -73,6 +294,8 @@ export default function Reporting({
       setReviewRequestNote("");
       setViewMode("user");
       setSubmittedId(null);
+      setLastSubmitted(null);
+      setSelectedDossierReport(null);
       setFormError("");
     }
   }, [prefillData]);
@@ -158,6 +381,12 @@ export default function Reporting({
     }
 
     setSubmittedId(newId);
+    setLastSubmitted({
+      id: newId,
+      text: trimmedDesc,
+      category,
+    });
+    setSelectedDossierReport(null);
     setDescription("");
     setEvidenceName("");
     setRequestReviewOnSubmit(false);
@@ -253,6 +482,14 @@ export default function Reporting({
     return r.manualReview?.classification === statusFilter;
   });
 
+  const activeDossier = description.trim()
+    ? {
+        id: "DRAFT-PREVIEW",
+        text: description,
+        category,
+      }
+    : selectedDossierReport || lastSubmitted;
+
   const cardSurface = darkMode
     ? "bg-[#0c1612] border-emerald-900/70 text-emerald-50"
     : "bg-white border-emerald-200 text-slate-900";
@@ -278,9 +515,8 @@ export default function Reporting({
                 darkMode ? "text-emerald-200/75" : "text-slate-600"
               }`}
             >
-              Submit suspicious items, request manual reviews for false
-              positives, and classify cases to update the J.A.R.V.I.S. vs
-              U.L.T.R.O.N. panels.
+              Submit suspicious items, generate 1930 / Chakshu action dossiers,
+              request false-positive reviews, and classify cases.
             </p>
           </div>
 
@@ -315,161 +551,173 @@ export default function Reporting({
         </div>
       </section>
 
-      {/* VIEW 1: USER SUBMISSION + TRACKING WITH FALSE-POSITIVE REVIEW REQUEST */}
+      {/* VIEW 1: USER SUBMISSION + GOLDEN HOUR RESPONDER + TRACKING */}
       {viewMode === "user" && (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-7">
-          <form
-            onSubmit={handleSubmitReport}
-            className={`lg:col-span-3 rounded-2xl border p-6 sm:p-8 space-y-5 ${cardSurface}`}
-          >
-            <h3 className="text-xl font-bold">
-              {requestReviewOnSubmit
-                ? "⚖️ Submit False-Positive Review Request"
-                : "🚨 Submit Cyber Fraud Incident"}
-            </h3>
+          <div className="lg:col-span-3 space-y-6">
+            <form
+              onSubmit={handleSubmitReport}
+              className={`rounded-2xl border p-6 sm:p-8 space-y-5 ${cardSurface}`}
+            >
+              <h3 className="text-xl font-bold">
+                {requestReviewOnSubmit
+                  ? "⚖️ Submit False-Positive Review Request"
+                  : "🚨 Submit Cyber Fraud Incident"}
+              </h3>
 
-            {attachedAutoCheck && (
-              <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/40 p-3.5 text-xs text-cyan-100 space-y-1">
-                <p className="font-bold text-cyan-300">
-                  ✓ Original Automated Scan Attached (Preserved for Audit)
-                </p>
-                <p className="font-mono">
-                  Automated Verdict: {attachedAutoCheck.level} (
-                  {attachedAutoCheck.totalScore} pts) • Rules:{" "}
-                  {attachedAutoCheck.triggeredRules?.length
-                    ? attachedAutoCheck.triggeredRules.join(", ")
-                    : "None"}
-                </p>
-              </div>
-            )}
-
-            {submittedId && (
-              <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/70 p-4 text-xs text-emerald-100 space-y-2">
-                <p className="font-bold text-sm text-emerald-300">
-                  ✅ Report Logged — Tracking ID: {submittedId}
-                </p>
-                <p>
-                  Original automated check retained. Case is now live in the
-                  U.L.T.R.O.N. defence queue awaiting manual review.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onOpenDefence?.()}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer"
-                >
-                  Open Defence Protocol →
-                </button>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <label className="block text-xs font-mono uppercase text-emerald-400">
-                Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className={`w-full rounded-xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                  darkMode
-                    ? "bg-[#070e0b] border-emerald-800 text-emerald-50"
-                    : "bg-white border-emerald-300 text-slate-900"
-                }`}
-              >
-                <option value="UPI Fraud">UPI Fraud</option>
-                <option value="Banking Scam">Banking Scam</option>
-                <option value="Phishing">Phishing</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-mono uppercase text-emerald-400">
-                Message Content / Suspicious URL
-              </label>
-              <textarea
-                rows={4}
-                value={description}
-                onChange={(e) => {
-                  setDescription(e.target.value);
-                  if (formError) setFormError("");
-                }}
-                placeholder="Paste the message or URL that was flagged or suspected of fraud..."
-                className={`w-full rounded-xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                  darkMode
-                    ? "bg-[#070e0b] border-emerald-800 text-emerald-50 placeholder-emerald-500/40"
-                    : "bg-white border-emerald-300 text-slate-900 placeholder-slate-400"
-                }`}
-              />
-              {formError && (
-                <p className="text-xs font-semibold text-rose-400">
-                  {formError}
-                </p>
+              {attachedAutoCheck && (
+                <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/40 p-3.5 text-xs text-cyan-100 space-y-1">
+                  <p className="font-bold text-cyan-300">
+                    ✓ Original Automated Scan Attached (Preserved for Audit)
+                  </p>
+                  <p className="font-mono">
+                    Automated Verdict: {attachedAutoCheck.level} (
+                    {attachedAutoCheck.totalScore} pts) • Rules:{" "}
+                    {attachedAutoCheck.triggeredRules?.length
+                      ? attachedAutoCheck.triggeredRules.join(", ")
+                      : "None"}
+                  </p>
+                </div>
               )}
-            </div>
 
-            {/* False-Positive Review Request Checkbox */}
-            <div className={`rounded-xl border p-4 space-y-3 ${subSurface}`}>
-              <label className="flex items-start gap-3 cursor-pointer text-xs">
-                <input
-                  type="checkbox"
-                  checked={requestReviewOnSubmit}
-                  onChange={(e) => setRequestReviewOnSubmit(e.target.checked)}
-                  className="mt-0.5 accent-cyan-400"
-                />
-                <span>
-                  <strong className="text-cyan-400 block">
-                    ⚖️ Request Manual Review (Possible False Positive)
-                  </strong>
-                  Flag this entry for human verification if the automated rule
-                  engine misclassified a legitimate message.
-                </span>
-              </label>
+              {submittedId && (
+                <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/70 p-4 text-xs text-emerald-100 space-y-2">
+                  <p className="font-bold text-sm text-emerald-300">
+                    ✅ Report Logged — Tracking ID: {submittedId}
+                  </p>
+                  <p>
+                    Original automated check retained. Case is now live in the
+                    U.L.T.R.O.N. defence queue awaiting manual review.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDefence?.()}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer"
+                  >
+                    Open Defence Protocol →
+                  </button>
+                </div>
+              )}
 
-              {requestReviewOnSubmit && (
-                <input
-                  type="text"
-                  value={reviewRequestNote}
-                  onChange={(e) => setReviewRequestNote(e.target.value)}
-                  placeholder="Optional: explain why you think this message is legitimate (e.g., official HR reminder)..."
-                  className={`w-full rounded-lg border px-3 py-2 text-xs ${
+              <div className="space-y-2">
+                <label className="block text-xs font-mono uppercase text-emerald-400">
+                  Category
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className={`w-full rounded-xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                     darkMode
-                      ? "bg-[#0c1612] border-cyan-800 text-emerald-50"
-                      : "bg-white border-cyan-300 text-slate-900"
+                      ? "bg-[#070e0b] border-emerald-800 text-emerald-50"
+                      : "bg-white border-emerald-300 text-slate-900"
+                  }`}
+                >
+                  <option value="UPI Fraud">UPI Fraud</option>
+                  <option value="Banking Scam">Banking Scam</option>
+                  <option value="Phishing">Phishing</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-mono uppercase text-emerald-400">
+                  Message Content / Suspicious URL
+                </label>
+                <textarea
+                  rows={4}
+                  value={description}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (formError) setFormError("");
+                  }}
+                  placeholder="Paste the message or URL that was flagged or suspected of fraud..."
+                  className={`w-full rounded-xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    darkMode
+                      ? "bg-[#070e0b] border-emerald-800 text-emerald-50 placeholder-emerald-500/40"
+                      : "bg-white border-emerald-300 text-slate-900 placeholder-slate-400"
                   }`}
                 />
-              )}
-            </div>
+                {formError && (
+                  <p className="text-xs font-semibold text-rose-400">
+                    {formError}
+                  </p>
+                )}
+              </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-mono uppercase text-emerald-400">
-                Supporting Evidence (Optional)
-              </label>
-              <input
-                type="file"
-                accept="image/*,.pdf,.txt"
-                onChange={handleFileChange}
-                className={`w-full rounded-xl border p-3 text-xs ${
-                  darkMode
-                    ? "bg-[#070e0b] border-emerald-800 text-emerald-200"
-                    : "bg-white border-emerald-300 text-slate-700"
-                }`}
+              {/* False-Positive Review Request Checkbox */}
+              <div className={`rounded-xl border p-4 space-y-3 ${subSurface}`}>
+                <label className="flex items-start gap-3 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={requestReviewOnSubmit}
+                    onChange={(e) => setRequestReviewOnSubmit(e.target.checked)}
+                    className="mt-0.5 accent-cyan-400"
+                  />
+                  <span>
+                    <strong className="text-cyan-400 block">
+                      ⚖️ Request Manual Review (Possible False Positive)
+                    </strong>
+                    Flag this entry for human verification if the automated rule
+                    engine misclassified a legitimate message.
+                  </span>
+                </label>
+
+                {requestReviewOnSubmit && (
+                  <input
+                    type="text"
+                    value={reviewRequestNote}
+                    onChange={(e) => setReviewRequestNote(e.target.value)}
+                    placeholder="Optional: explain why you think this message is legitimate (e.g., official HR reminder)..."
+                    className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                      darkMode
+                        ? "bg-[#0c1612] border-cyan-800 text-emerald-50"
+                        : "bg-white border-cyan-300 text-slate-900"
+                    }`}
+                  />
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-mono uppercase text-emerald-400">
+                  Supporting Evidence (Optional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf,.txt"
+                  onChange={handleFileChange}
+                  className={`w-full rounded-xl border p-3 text-xs ${
+                    darkMode
+                      ? "bg-[#070e0b] border-emerald-800 text-emerald-200"
+                      : "bg-white border-emerald-300 text-slate-700"
+                  }`}
+                />
+                {evidenceName && (
+                  <p className="text-xs font-mono text-emerald-400">
+                    Attached metadata: {evidenceName}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-black tracking-wide transition cursor-pointer"
+              >
+                {requestReviewOnSubmit
+                  ? "⚖️ Submit & Request Manual Review"
+                  : "🚨 Submit Fraud Report"}
+              </button>
+            </form>
+
+            {/* Golden Hour Emergency Responder & 1930 / Chakshu Dossier Generator */}
+            {activeDossier && (
+              <GoldenHourResponder
+                reportText={activeDossier.text}
+                trackingId={activeDossier.id}
+                category={activeDossier.category}
+                darkMode={darkMode}
               />
-              {evidenceName && (
-                <p className="text-xs font-mono text-emerald-400">
-                  Attached metadata: {evidenceName}
-                </p>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-black tracking-wide transition cursor-pointer"
-            >
-              {requestReviewOnSubmit
-                ? "⚖️ Submit & Request Manual Review"
-                : "🚨 Submit Fraud Report"}
-            </button>
-          </form>
+            )}
+          </div>
 
           {/* Compact Tracked Incident List with Expandable Breakdown & Request Review */}
           <aside
@@ -557,19 +805,35 @@ export default function Reporting({
                             : "▼ View Auto vs Manual"}
                         </button>
 
-                        {!rep.manualReview && !rep.reviewRequested && (
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
-                              setOpenReviewPromptId(
-                                openReviewPromptId === rep.id ? null : rep.id
-                              )
+                              setSelectedDossierReport({
+                                id: rep.id,
+                                text: rep.description,
+                                category: rep.category,
+                              })
                             }
-                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[11px] font-bold hover:bg-cyan-500/30 cursor-pointer"
+                            className="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-bold hover:bg-amber-500/30 cursor-pointer"
                           >
-                            ⚖️ Request Review
+                            ⚡ 1930 Dossier
                           </button>
-                        )}
+
+                          {!rep.manualReview && !rep.reviewRequested && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenReviewPromptId(
+                                  openReviewPromptId === rep.id ? null : rep.id
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[11px] font-bold hover:bg-cyan-500/30 cursor-pointer"
+                            >
+                              ⚖️ Request Review
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* Inline Review Request Prompt */}
