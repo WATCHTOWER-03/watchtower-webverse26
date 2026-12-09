@@ -1,77 +1,156 @@
 import React, { useState, useEffect } from "react";
+import { analyzeContent } from "./scanner.jsx";
 
-const STATUS_OPTIONS = [
-  "Submitted",
-  "Under Review",
-  "Verified Scam",
-  "Resolved",
+const CLASSIFICATIONS = [
+  {
+    value: "Suspicious",
+    label: "Suspicious (Confirm Threat → U.L.T.R.O.N.)",
+    activeClass: "bg-rose-600 text-white border-rose-400",
+  },
+  {
+    value: "Legitimate",
+    label: "Legitimate (False Positive → J.A.R.V.I.S.)",
+    activeClass: "bg-cyan-500 text-slate-950 border-cyan-300",
+  },
+  {
+    value: "Inconclusive",
+    label: "Inconclusive (Keep Unresolved → U.L.T.R.O.N.)",
+    activeClass: "bg-amber-500 text-slate-950 border-amber-300",
+  },
+];
+
+const FILTER_OPTIONS = [
+  "All",
+  "Review Requested",
+  "Pending Review",
+  "Suspicious",
+  "Inconclusive",
+  "Legitimate",
 ];
 
 export default function Reporting({
   prefillData,
   reports = [],
   setReports,
+  reviewerUnlocked = false,
+  setReviewerUnlocked,
+  onRequestReview,
+  onClassifyReport,
+  onOpenDefence,
   darkMode = true,
 }) {
-  const [viewMode, setViewMode] = useState("user"); // "user" | "reviewer"
+  const [viewMode, setViewMode] = useState("user");
   const [category, setCategory] = useState("UPI Fraud");
   const [description, setDescription] = useState("");
   const [evidenceName, setEvidenceName] = useState("");
+  const [requestReviewOnSubmit, setRequestReviewOnSubmit] = useState(false);
+  const [reviewRequestNote, setReviewRequestNote] = useState("");
+  const [attachedAutoCheck, setAttachedAutoCheck] = useState(null);
+  const [formError, setFormError] = useState("");
   const [submittedId, setSubmittedId] = useState(null);
 
-  // Lightweight demo reviewer lock
-  const [reviewerUnlocked, setReviewerUnlocked] = useState(false);
+  // User-side review request inputs on existing reports
+  const [openReviewPromptId, setOpenReviewPromptId] = useState(null);
+  const [existingReviewReasons, setExistingReviewReasons] = useState({});
+
+  // Compact row expand/collapse state
+  const [expandedCards, setExpandedCards] = useState({});
+
+  // Reviewer lock & classification drafts
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState(false);
-
-  // Filter & reviewer note inputs
   const [statusFilter, setStatusFilter] = useState("All");
   const [noteDrafts, setNoteDrafts] = useState({});
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  const [reviewErrors, setReviewErrors] = useState({});
 
   useEffect(() => {
     if (prefillData?.text) {
       setCategory(prefillData.category || "Phishing");
       setDescription(prefillData.text);
+      setAttachedAutoCheck(prefillData.automatedCheck || null);
+      setRequestReviewOnSubmit(Boolean(prefillData.requestReview));
+      setReviewRequestNote("");
       setViewMode("user");
       setSubmittedId(null);
+      setFormError("");
     }
   }, [prefillData]);
 
+  const toggleExpand = (id) => {
+    setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setEvidenceName(file.name);
-    }
+    if (file) setEvidenceName(file.name);
   };
 
   const handleSubmitReport = (e) => {
     e.preventDefault();
-    if (!description.trim()) return;
+    const trimmedDesc = description.trim();
+    if (!trimmedDesc) {
+      setFormError("Please enter the suspicious URL, SMS, or incident details.");
+      return;
+    }
 
-    const newId = `CFR-2026-${Math.floor(103 + Math.random() * 890)}`;
+    setFormError("");
+    const newId = `CFR-2026-${Math.floor(100 + Math.random() * 899)}`;
     const now = new Date();
+    const stamp = now.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    // Preserve Scanner's automated result or compute a baseline rule check automatically
+    let automatedCheck = attachedAutoCheck;
+    if (!automatedCheck) {
+      const auto = analyzeContent(trimmedDesc);
+      automatedCheck = {
+        level: auto.level,
+        totalScore: auto.totalScore,
+        triggeredRules: auto.triggered.map((r) => r.shortTitle),
+        scannedAt: auto.scannedAt,
+      };
+    }
+
+    const initialNotes = [
+      {
+        timestamp: stamp,
+        text: `Incident submitted. Automated check recorded: ${automatedCheck.level} (${automatedCheck.totalScore} pts). Routed to U.L.T.R.O.N. pending manual review.`,
+      },
+    ];
+
+    if (requestReviewOnSubmit) {
+      initialNotes.push({
+        timestamp: stamp,
+        text: reviewRequestNote.trim()
+          ? `User requested false-positive review: "${reviewRequestNote.trim()}"`
+          : "User requested false-positive review on submission.",
+      });
+    }
+
     const newReport = {
       id: newId,
       category,
-      description: description.trim(),
+      description: trimmedDesc,
       evidence: evidenceName || "No file attached",
-      status: "Submitted",
+      status: requestReviewOnSubmit ? "Review Requested" : "Submitted",
       createdAt: now.toLocaleDateString([], {
         month: "short",
         day: "numeric",
         year: "numeric",
       }),
-      notes: [
-        {
-          timestamp: now.toLocaleString([], {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          text: "Incident submitted via Watchtower portal.",
-        },
-      ],
+      automatedCheck,
+      reviewRequested: requestReviewOnSubmit,
+      reviewRequestReason: requestReviewOnSubmit
+        ? reviewRequestNote.trim() ||
+          "Flagged by automated checker; user believes this may be legitimate."
+        : "",
+      manualReview: null,
+      notes: initialNotes,
     };
 
     if (typeof setReports === "function") {
@@ -81,34 +160,9 @@ export default function Reporting({
     setSubmittedId(newId);
     setDescription("");
     setEvidenceName("");
-  };
-
-  const handleStatusChange = (reportId, nextStatus) => {
-    if (typeof setReports !== "function") return;
-    const stamp = new Date().toLocaleString([], {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    setReports((prev) =>
-      prev.map((rep) =>
-        rep.id === reportId
-          ? {
-              ...rep,
-              status: nextStatus,
-              notes: [
-                ...rep.notes,
-                {
-                  timestamp: stamp,
-                  text: `Status updated to "${nextStatus}" by Reviewer.`,
-                },
-              ],
-            }
-          : rep
-      )
-    );
+    setRequestReviewOnSubmit(false);
+    setReviewRequestNote("");
+    setAttachedAutoCheck(null);
   };
 
   const handleAddNote = (reportId) => {
@@ -139,27 +193,65 @@ export default function Reporting({
   const handleUnlockReviewer = (e) => {
     e.preventDefault();
     if (pinInput.trim() === "1234") {
-      setReviewerUnlocked(true);
+      setReviewerUnlocked?.(true);
       setPinError(false);
     } else {
       setPinError(true);
     }
   };
 
-  const getStatusBadge = (status) => {
-    if (status === "Verified Scam") {
+  const submitManualClassification = (rep) => {
+    const draft = reviewDrafts[rep.id] || {
+      classification: rep.manualReview?.classification || "Legitimate",
+      reason: "",
+    };
+
+    if (!draft.reason || !draft.reason.trim()) {
+      setReviewErrors((prev) => ({
+        ...prev,
+        [rep.id]: "A reviewer reason is required before saving this classification.",
+      }));
+      return;
+    }
+
+    const ok = onClassifyReport?.(rep.id, draft.classification, draft.reason);
+    if (ok) {
+      setReviewErrors((prev) => ({ ...prev, [rep.id]: "" }));
+      setReviewDrafts((prev) => ({
+        ...prev,
+        [rep.id]: { classification: draft.classification, reason: "" },
+      }));
+    }
+  };
+
+  const getAutoBadge = (level) => {
+    if (level === "High Risk")
       return "bg-rose-950 text-rose-300 border-rose-500/50";
-    }
-    if (status === "Under Review" || status === "Submitted") {
+    if (level === "Medium Risk")
       return "bg-amber-950 text-amber-300 border-amber-500/50";
-    }
     return "bg-emerald-950 text-emerald-300 border-emerald-500/50";
   };
 
-  const filteredReports =
-    statusFilter === "All"
-      ? reports
-      : reports.filter((r) => r.status === statusFilter);
+  const getManualBadge = (manualReview) => {
+    if (!manualReview) {
+      return "bg-slate-800 text-slate-300 border-slate-600";
+    }
+    if (manualReview.classification === "Legitimate") {
+      return "bg-cyan-950 text-cyan-300 border-cyan-500/60";
+    }
+    if (manualReview.classification === "Suspicious") {
+      return "bg-rose-950 text-rose-300 border-rose-500/60";
+    }
+    return "bg-amber-950 text-amber-300 border-amber-500/60";
+  };
+
+  const filteredReports = reports.filter((r) => {
+    if (statusFilter === "All") return true;
+    if (statusFilter === "Review Requested")
+      return r.reviewRequested && !r.manualReview;
+    if (statusFilter === "Pending Review") return !r.manualReview;
+    return r.manualReview?.classification === statusFilter;
+  });
 
   const cardSurface = darkMode
     ? "bg-[#0c1612] border-emerald-900/70 text-emerald-50"
@@ -171,23 +263,24 @@ export default function Reporting({
 
   return (
     <div className="space-y-8">
-      {/* Header + User/Reviewer Switch */}
+      {/* Header + View Switcher */}
       <section className={`rounded-2xl border p-6 sm:p-8 ${cardSurface}`}>
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <p className="text-xs font-mono uppercase tracking-wider text-emerald-400">
-              Module 02 • Incident Reporting & Audit Log
+              Module 02 • Reporting, False-Positive Appeals & Manual Audit
             </p>
             <h2 className="text-2xl sm:text-3xl font-black mt-1">
-              Fraud Reporting & Status Tracker
+              Fraud Reporting & Review Console
             </h2>
             <p
               className={`text-sm mt-1.5 ${
                 darkMode ? "text-emerald-200/75" : "text-slate-600"
               }`}
             >
-              Log suspicious fraud incidents with a tracking ID, or switch to
-              the Reviewer Dashboard to verify cases and post status notes.
+              Submit suspicious items, request manual reviews for false
+              positives, and classify cases to update the J.A.R.V.I.S. vs
+              U.L.T.R.O.N. panels.
             </p>
           </div>
 
@@ -203,7 +296,7 @@ export default function Reporting({
                   : "bg-emerald-50 text-emerald-900 border border-emerald-200"
               }`}
             >
-              📝 Submit & Track Report
+              📝 Submit & Track ({reports.length})
             </button>
             <button
               type="button"
@@ -213,47 +306,65 @@ export default function Reporting({
                   ? "bg-emerald-500 text-slate-950"
                   : darkMode
                   ? "bg-[#070e0b] text-emerald-200 border border-emerald-900"
-                  : "bg-emerald-50 text-emerald-900 border-emerald-200"
+                  : "bg-emerald-50 text-emerald-900 border border-emerald-200"
               }`}
             >
-              🛡️ Reviewer Dashboard ({reports.length})
+              🛡️ Reviewer Console
             </button>
           </div>
         </div>
       </section>
 
-      {/* VIEW 1: CITIZEN SUBMISSION + LIVE TRACKING LIST */}
+      {/* VIEW 1: USER SUBMISSION + TRACKING WITH FALSE-POSITIVE REVIEW REQUEST */}
       {viewMode === "user" && (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-7">
-          {/* Report Form */}
           <form
             onSubmit={handleSubmitReport}
             className={`lg:col-span-3 rounded-2xl border p-6 sm:p-8 space-y-5 ${cardSurface}`}
           >
-            <h3 className="text-xl font-bold">Submit Cyber Fraud Incident</h3>
+            <h3 className="text-xl font-bold">
+              {requestReviewOnSubmit
+                ? "⚖️ Submit False-Positive Review Request"
+                : "🚨 Submit Cyber Fraud Incident"}
+            </h3>
 
-            {prefillData?.text && (
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-3.5 text-xs text-emerald-200">
-                ✓ Pre-filled automatically from your Scanner result. Review the
-                details below and submit.
+            {attachedAutoCheck && (
+              <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/40 p-3.5 text-xs text-cyan-100 space-y-1">
+                <p className="font-bold text-cyan-300">
+                  ✓ Original Automated Scan Attached (Preserved for Audit)
+                </p>
+                <p className="font-mono">
+                  Automated Verdict: {attachedAutoCheck.level} (
+                  {attachedAutoCheck.totalScore} pts) • Rules:{" "}
+                  {attachedAutoCheck.triggeredRules?.length
+                    ? attachedAutoCheck.triggeredRules.join(", ")
+                    : "None"}
+                </p>
               </div>
             )}
 
             {submittedId && (
-              <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/70 p-4 text-xs text-emerald-100 space-y-1">
+              <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/70 p-4 text-xs text-emerald-100 space-y-2">
                 <p className="font-bold text-sm text-emerald-300">
                   ✅ Report Logged — Tracking ID: {submittedId}
                 </p>
                 <p>
-                  Your case is now visible in the tracking feed and Reviewer
-                  Dashboard.
+                  Original automated check retained. Case is now live in the
+                  U.L.T.R.O.N. defence queue awaiting manual review.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenDefence?.()}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer"
+                >
+                  Open Defence Protocol →
+                </button>
               </div>
             )}
 
             <div className="space-y-2">
               <label className="block text-xs font-mono uppercase text-emerald-400">
-                Fraud Category
+                Category
               </label>
               <select
                 value={category}
@@ -273,25 +384,65 @@ export default function Reporting({
 
             <div className="space-y-2">
               <label className="block text-xs font-mono uppercase text-emerald-400">
-                Incident Description / Suspicious URL or Message
+                Message Content / Suspicious URL
               </label>
               <textarea
                 rows={4}
-                required
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe what happened, including the suspicious link, UPI handle, or sender number..."
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (formError) setFormError("");
+                }}
+                placeholder="Paste the message or URL that was flagged or suspected of fraud..."
                 className={`w-full rounded-xl border p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                   darkMode
                     ? "bg-[#070e0b] border-emerald-800 text-emerald-50 placeholder-emerald-500/40"
                     : "bg-white border-emerald-300 text-slate-900 placeholder-slate-400"
                 }`}
               />
+              {formError && (
+                <p className="text-xs font-semibold text-rose-400">
+                  {formError}
+                </p>
+              )}
+            </div>
+
+            {/* False-Positive Review Request Checkbox */}
+            <div className={`rounded-xl border p-4 space-y-3 ${subSurface}`}>
+              <label className="flex items-start gap-3 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={requestReviewOnSubmit}
+                  onChange={(e) => setRequestReviewOnSubmit(e.target.checked)}
+                  className="mt-0.5 accent-cyan-400"
+                />
+                <span>
+                  <strong className="text-cyan-400 block">
+                    ⚖️ Request Manual Review (Possible False Positive)
+                  </strong>
+                  Flag this entry for human verification if the automated rule
+                  engine misclassified a legitimate message.
+                </span>
+              </label>
+
+              {requestReviewOnSubmit && (
+                <input
+                  type="text"
+                  value={reviewRequestNote}
+                  onChange={(e) => setReviewRequestNote(e.target.value)}
+                  placeholder="Optional: explain why you think this message is legitimate (e.g., official HR reminder)..."
+                  className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                    darkMode
+                      ? "bg-[#0c1612] border-cyan-800 text-emerald-50"
+                      : "bg-white border-cyan-300 text-slate-900"
+                  }`}
+                />
+              )}
             </div>
 
             <div className="space-y-2">
               <label className="block text-xs font-mono uppercase text-emerald-400">
-                Supporting Evidence (Optional Screenshot / File)
+                Supporting Evidence (Optional)
               </label>
               <input
                 type="file"
@@ -314,49 +465,211 @@ export default function Reporting({
               type="submit"
               className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-black tracking-wide transition cursor-pointer"
             >
-              🚨 Submit Fraud Report
+              {requestReviewOnSubmit
+                ? "⚖️ Submit & Request Manual Review"
+                : "🚨 Submit Fraud Report"}
             </button>
           </form>
 
-          {/* Recent Reports Status Feed */}
-          <aside className={`lg:col-span-2 rounded-2xl border p-6 space-y-4 ${cardSurface}`}>
-            <h3 className="text-lg font-bold">Tracked Incident Status</h3>
-            <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
-              {reports.map((rep) => (
-                <div
-                  key={rep.id}
-                  className={`rounded-xl border p-4 space-y-2.5 text-xs ${subSurface}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-emerald-400">
-                      {rep.id}
-                    </span>
-                    <span
-                      className={`font-bold px-2.5 py-0.5 rounded-full border ${getStatusBadge(
-                        rep.status
-                      )}`}
-                    >
-                      {rep.status}
-                    </span>
-                  </div>
-                  <p className="font-semibold">{rep.category}</p>
-                  <p className="opacity-80 leading-relaxed">{rep.description}</p>
-                  <div className="pt-1 border-t border-emerald-900/50 space-y-1">
-                    <p className="font-mono text-[11px] text-emerald-400">
-                      Latest Note:
-                    </p>
-                    <p className="opacity-85">
-                      {rep.notes?.[rep.notes.length - 1]?.text}
-                    </p>
-                  </div>
-                </div>
-              ))}
+          {/* Compact Tracked Incident List with Expandable Breakdown & Request Review */}
+          <aside
+            className={`lg:col-span-2 rounded-2xl border p-6 space-y-4 ${cardSurface}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Tracked Reports</h3>
+              <span className="text-xs font-mono text-emerald-400">
+                {reports.length} TOTAL
+              </span>
             </div>
+
+            {reports.length === 0 ? (
+              <div
+                className={`rounded-xl border border-dashed p-6 text-center text-xs space-y-2 ${subSurface}`}
+              >
+                <p className="font-bold">No reports logged yet.</p>
+                <p className="opacity-75">
+                  Scan a message in Module 01 or submit a report on the left to
+                  start tracking automated vs. manual verdicts.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+                {reports.map((rep) => {
+                  const isExpanded = Boolean(expandedCards[rep.id]);
+                  const isCleared =
+                    rep.manualReview?.classification === "Legitimate";
+
+                  return (
+                    <div
+                      key={rep.id}
+                      className={`rounded-xl border p-3.5 space-y-2.5 text-xs ${subSurface}`}
+                    >
+                      {/* Compact Summary Row */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-emerald-400">
+                          {rep.id}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            isCleared
+                              ? "bg-cyan-950 text-cyan-300 border-cyan-500/50"
+                              : "bg-rose-950 text-rose-300 border-rose-500/50"
+                          }`}
+                        >
+                          {isCleared ? "J.A.R.V.I.S." : "U.L.T.R.O.N."}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded border ${getAutoBadge(
+                            rep.automatedCheck?.level
+                          )}`}
+                        >
+                          AUTO: {rep.automatedCheck?.level}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded border ${getManualBadge(
+                            rep.manualReview
+                          )}`}
+                        >
+                          MANUAL:{" "}
+                          {rep.manualReview
+                            ? rep.manualReview.classification
+                            : rep.reviewRequested
+                            ? "Review Requested"
+                            : "Pending"}
+                        </span>
+                      </div>
+
+                      <p className="line-clamp-2 opacity-85">
+                        {rep.description}
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(rep.id)}
+                          className="text-[11px] font-mono text-emerald-400 hover:underline cursor-pointer"
+                        >
+                          {isExpanded
+                            ? "▲ Hide Breakdown"
+                            : "▼ View Auto vs Manual"}
+                        </button>
+
+                        {!rep.manualReview && !rep.reviewRequested && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenReviewPromptId(
+                                openReviewPromptId === rep.id ? null : rep.id
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[11px] font-bold hover:bg-cyan-500/30 cursor-pointer"
+                          >
+                            ⚖️ Request Review
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Inline Review Request Prompt */}
+                      {openReviewPromptId === rep.id && (
+                        <div className="pt-2 border-t border-emerald-900/50 space-y-2">
+                          <input
+                            type="text"
+                            value={existingReviewReasons[rep.id] || ""}
+                            onChange={(e) =>
+                              setExistingReviewReasons((prev) => ({
+                                ...prev,
+                                [rep.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Why might this be a false positive?"
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+                              darkMode
+                                ? "bg-[#0c1612] border-cyan-700 text-emerald-50"
+                                : "bg-white border-cyan-300 text-slate-900"
+                            }`}
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRequestReview?.(
+                                  rep.id,
+                                  existingReviewReasons[rep.id] || ""
+                                );
+                                setOpenReviewPromptId(null);
+                              }}
+                              className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 font-bold text-[11px] cursor-pointer"
+                            >
+                              Submit Review Request
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpenReviewPromptId(null)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-700 text-[11px] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Expandable Automated vs Manual Breakdown */}
+                      {isExpanded && (
+                        <div className="pt-2.5 border-t border-emerald-900/60 space-y-2 text-[11px]">
+                          <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-2.5 space-y-1">
+                            <p className="font-mono font-bold text-slate-300">
+                              1. AUTOMATED CHECK (RETAINED)
+                            </p>
+                            <p>
+                              Verdict: {rep.automatedCheck?.level} (
+                              {rep.automatedCheck?.totalScore ?? 0} pts)
+                            </p>
+                            <p className="opacity-75">
+                              Rules:{" "}
+                              {rep.automatedCheck?.triggeredRules?.length
+                                ? rep.automatedCheck.triggeredRules.join(" • ")
+                                : "No rules triggered"}
+                            </p>
+                          </div>
+
+                          <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-2.5 space-y-1">
+                            <p className="font-mono font-bold text-cyan-300">
+                              2. MANUAL REVIEW STATUS
+                            </p>
+                            {rep.manualReview ? (
+                              <>
+                                <p>
+                                  Classification:{" "}
+                                  <strong>
+                                    {rep.manualReview.classification}
+                                  </strong>{" "}
+                                  ({rep.manualReview.reviewedAt})
+                                </p>
+                                <p>Reason: {rep.manualReview.reason}</p>
+                              </>
+                            ) : (
+                              <p className="opacity-80">
+                                {rep.reviewRequested
+                                  ? `Awaiting reviewer verification. Appeal note: ${rep.reviewRequestReason}`
+                                  : "Not yet manually reviewed."}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </aside>
         </div>
       )}
 
-      {/* VIEW 2: AUTHORIZED REVIEWER / ADMIN DASHBOARD */}
+      {/* VIEW 2: REVIEWER CONSOLE */}
       {viewMode === "reviewer" && (
         <section className={`rounded-2xl border p-6 sm:p-8 space-y-6 ${cardSurface}`}>
           {!reviewerUnlocked ? (
@@ -365,16 +678,15 @@ export default function Reporting({
               className="max-w-md mx-auto py-8 text-center space-y-4"
             >
               <p className="text-3xl">🔐</p>
-              <h3 className="text-xl font-black">
-                Authorized Reviewer Access
-              </h3>
+              <h3 className="text-xl font-black">Authorized Reviewer Access</h3>
               <p
                 className={`text-xs ${
                   darkMode ? "text-emerald-200/75" : "text-slate-600"
                 }`}
               >
-                Enter the demo reviewer passcode (<strong>1234</strong>) to
-                verify incidents and update case status notes.
+                Enter reviewer PIN (<strong>1234</strong>) to classify cases as
+                Suspicious, Legitimate, or Inconclusive. Unlocking here also
+                enables inline triage in the U.L.T.R.O.N. panel.
               </p>
               <input
                 type="password"
@@ -389,7 +701,7 @@ export default function Reporting({
               />
               {pinError && (
                 <p className="text-xs text-rose-400 font-semibold">
-                  Incorrect PIN. Use 1234 for the demo reviewer console.
+                  Incorrect PIN. Use 1234.
                 </p>
               )}
               <button
@@ -404,128 +716,247 @@ export default function Reporting({
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                   <h3 className="text-xl font-bold">
-                    Reviewer Case Management Console
+                    Reviewer Classification & Audit Console
                   </h3>
                   <p className="text-xs text-emerald-400 font-mono">
-                    SESSION VERIFIED • {reports.length} TOTAL INCIDENTS
+                    UNLOCKED • CLASSIFY AS SUSPICIOUS, LEGITIMATE, OR INCONCLUSIVE
                   </p>
                 </div>
 
-                {/* Status Filter */}
-                <div className="flex flex-wrap gap-2">
-                  {["All", ...STATUS_OPTIONS].map((st) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {FILTER_OPTIONS.map((opt) => (
                     <button
-                      key={st}
+                      key={opt}
                       type="button"
-                      onClick={() => setStatusFilter(st)}
+                      onClick={() => setStatusFilter(opt)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                        statusFilter === st
+                        statusFilter === opt
                           ? "bg-emerald-500 text-slate-950 border-emerald-400"
                           : darkMode
                           ? "bg-[#070e0b] text-emerald-200 border-emerald-800"
                           : "bg-emerald-50 text-emerald-900 border-emerald-200"
                       }`}
                     >
-                      {st}
+                      {opt}
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="space-y-4">
-                {filteredReports.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className={`rounded-2xl border p-5 space-y-4 ${subSurface}`}
-                  >
-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="font-mono font-black text-sm text-emerald-400">
-                          {rep.id}
-                        </span>
-                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-emerald-950 text-emerald-200 border border-emerald-800">
-                          {rep.category}
-                        </span>
-                        <span className="text-xs opacity-70">
-                          • {rep.createdAt} • Evidence: {rep.evidence}
-                        </span>
-                      </div>
+              {filteredReports.length === 0 ? (
+                <div
+                  className={`rounded-xl border border-dashed p-8 text-center text-xs ${subSurface}`}
+                >
+                  No reports match this filter.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredReports.map((rep) => {
+                    const draft = reviewDrafts[rep.id] || {
+                      classification:
+                        rep.manualReview?.classification || "Legitimate",
+                      reason: "",
+                    };
+                    const isCleared =
+                      rep.manualReview?.classification === "Legitimate";
 
-                      {/* Status Selector */}
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono opacity-75">
-                          Status:
-                        </span>
-                        <select
-                          value={rep.status}
-                          onChange={(e) =>
-                            handleStatusChange(rep.id, e.target.value)
-                          }
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${getStatusBadge(
-                            rep.status
-                          )}`}
-                        >
-                          {STATUS_OPTIONS.map((opt) => (
-                            <option
-                              key={opt}
-                              value={opt}
-                              className="bg-slate-900 text-white"
-                            >
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <p className="text-sm leading-relaxed">{rep.description}</p>
-
-                    {/* Audit Notes Log */}
-                    <div className="space-y-2 pt-2 border-t border-emerald-900/50">
-                      <p className="text-xs font-mono uppercase text-emerald-400">
-                        Progress & Audit Trail:
-                      </p>
-                      <ul className="space-y-1.5 text-xs">
-                        {rep.notes.map((n, idx) => (
-                          <li key={idx} className="flex gap-2">
-                            <span className="font-mono text-emerald-400 shrink-0">
-                              [{n.timestamp}]
+                    return (
+                      <div
+                        key={rep.id}
+                        className={`rounded-2xl border p-5 space-y-4 ${subSurface}`}
+                      >
+                        {/* Compact Top Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-black text-sm text-emerald-400">
+                              {rep.id}
                             </span>
-                            <span>{n.text}</span>
-                          </li>
-                        ))}
-                      </ul>
+                            <span
+                              className={`text-xs font-mono px-2.5 py-0.5 rounded border ${getAutoBadge(
+                                rep.automatedCheck?.level
+                              )}`}
+                            >
+                              AUTO: {rep.automatedCheck?.level} (
+                              {rep.automatedCheck?.totalScore ?? 0} pts)
+                            </span>
+                            <span
+                              className={`text-xs font-mono px-2.5 py-0.5 rounded border ${getManualBadge(
+                                rep.manualReview
+                              )}`}
+                            >
+                              MANUAL:{" "}
+                              {rep.manualReview
+                                ? rep.manualReview.classification
+                                : "Unreviewed"}
+                            </span>
+                            {rep.reviewRequested && !rep.manualReview && (
+                              <span className="text-xs font-bold px-2.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/50">
+                                ⚖️ Review Requested
+                              </span>
+                            )}
+                          </div>
 
-                      {/* Append Note Input */}
-                      <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                        <input
-                          type="text"
-                          value={noteDrafts[rep.id] || ""}
-                          onChange={(e) =>
-                            setNoteDrafts((prev) => ({
-                              ...prev,
-                              [rep.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Add timestamped reviewer note..."
-                          className={`flex-1 rounded-lg border px-3 py-2 text-xs ${
-                            darkMode
-                              ? "bg-[#0c1612] border-emerald-800 text-emerald-50"
-                              : "bg-white border-emerald-300 text-slate-900"
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddNote(rep.id)}
-                          className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer"
-                        >
-                          + Append Note
-                        </button>
+                          <span
+                            className={`text-xs font-mono font-bold px-2.5 py-1 rounded border ${
+                              isCleared
+                                ? "bg-cyan-950 text-cyan-300 border-cyan-500/50"
+                                : "bg-rose-950 text-rose-300 border-rose-500/50"
+                            }`}
+                          >
+                            PANEL: {isCleared ? "J.A.R.V.I.S." : "U.L.T.R.O.N."}
+                          </span>
+                        </div>
+
+                        <p className="text-sm leading-relaxed">
+                          {rep.description}
+                        </p>
+
+                        {rep.reviewRequested && rep.reviewRequestReason && (
+                          <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/30 p-3 text-xs text-cyan-200">
+                            <strong>User Appeal Note:</strong>{" "}
+                            {rep.reviewRequestReason}
+                          </div>
+                        )}
+
+                        {rep.manualReview && (
+                          <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs space-y-1">
+                            <p className="font-mono font-bold text-cyan-300">
+                              CURRENT MANUAL VERDICT:{" "}
+                              {rep.manualReview.classification} (
+                              {rep.manualReview.reviewedAt})
+                            </p>
+                            <p>
+                              <strong>Recorded Reason:</strong>{" "}
+                              {rep.manualReview.reason}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Manual Classification Controls */}
+                        <div className="rounded-xl border border-emerald-900/60 p-4 space-y-3 bg-black/20">
+                          <p className="text-xs font-mono uppercase text-emerald-400">
+                            Record Manual Review Verdict (Retains Original
+                            Automated Score)
+                          </p>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            {CLASSIFICATIONS.map((c) => {
+                              const selected = draft.classification === c.value;
+                              return (
+                                <button
+                                  key={c.value}
+                                  type="button"
+                                  onClick={() =>
+                                    setReviewDrafts((prev) => ({
+                                      ...prev,
+                                      [rep.id]: {
+                                        ...draft,
+                                        classification: c.value,
+                                      },
+                                    }))
+                                  }
+                                  className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                    selected
+                                      ? c.activeClass
+                                      : darkMode
+                                      ? "bg-[#0c1612] text-emerald-200 border-emerald-900 hover:border-emerald-600"
+                                      : "bg-white text-slate-700 border-slate-300"
+                                  }`}
+                                >
+                                  {c.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={draft.reason}
+                              onChange={(e) => {
+                                setReviewDrafts((prev) => ({
+                                  ...prev,
+                                  [rep.id]: {
+                                    ...draft,
+                                    reason: e.target.value,
+                                  },
+                                }));
+                                if (reviewErrors[rep.id]) {
+                                  setReviewErrors((prev) => ({
+                                    ...prev,
+                                    [rep.id]: "",
+                                  }));
+                                }
+                              }}
+                              placeholder="Required: enter reviewer justification / evidence reason..."
+                              className={`flex-1 rounded-lg border px-3 py-2 text-xs ${
+                                darkMode
+                                  ? "bg-[#0c1612] border-emerald-800 text-emerald-50"
+                                  : "bg-white border-emerald-300 text-slate-900"
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => submitManualClassification(rep)}
+                              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black transition cursor-pointer"
+                            >
+                              Apply Classification
+                            </button>
+                          </div>
+
+                          {reviewErrors[rep.id] && (
+                            <p className="text-xs font-semibold text-rose-400">
+                              {reviewErrors[rep.id]}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Audit Trail + Progress Note */}
+                        <div className="space-y-2 pt-2 border-t border-emerald-900/50">
+                          <p className="text-xs font-mono uppercase text-emerald-400">
+                            Audit Log ({rep.notes.length}):
+                          </p>
+                          <ul className="space-y-1 text-xs">
+                            {rep.notes.map((n, idx) => (
+                              <li key={idx} className="flex gap-2">
+                                <span className="font-mono text-emerald-400 shrink-0">
+                                  [{n.timestamp}]
+                                </span>
+                                <span>{n.text}</span>
+                              </li>
+                            ))}
+                          </ul>
+
+                          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={noteDrafts[rep.id] || ""}
+                              onChange={(e) =>
+                                setNoteDrafts((prev) => ({
+                                  ...prev,
+                                  [rep.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Append additional progress note..."
+                              className={`flex-1 rounded-lg border px-3 py-2 text-xs ${
+                                darkMode
+                                  ? "bg-[#0c1612] border-emerald-800 text-emerald-50"
+                                  : "bg-white border-emerald-300 text-slate-900"
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAddNote(rep.id)}
+                              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition cursor-pointer"
+                            >
+                              + Append Note
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>

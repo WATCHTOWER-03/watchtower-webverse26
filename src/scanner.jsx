@@ -1,40 +1,13 @@
 import React, { useState } from "react";
 
-const SAMPLE_PRESETS = [
-  {
-    label: "🚨 Fake KYC SMS (.xyz)",
-    mode: "message",
-    category: "Banking Scam",
-    text: "URGENT: Your SBI Bank KYC has expired and your account will be BLOCKED in 2 hours. Update PAN immediately at http://sbi-kyc.verify-login.xyz/update to avoid suspension.",
-  },
-  {
-    label: "💸 UPI Collect Trap",
-    mode: "message",
-    category: "UPI Fraud",
-    text: "Congrats! You won ₹4,999 cashback from rewards-claim99@ybl. Open your UPI app and enter your UPI PIN on the collect request to receive your reward.",
-  },
-  {
-    label: "🔗 IP / @ Spoofed URL",
-    mode: "url",
-    category: "Phishing",
-    text: "http://www.paypa1-security.top@192.168.45.12/login/verify-account",
-  },
-  {
-    label: "✅ Clean Official Link",
-    mode: "url",
-    category: "Phishing",
-    text: "https://www.npci.org.in",
-  },
-];
-
-const RULES = [
+export const RULES = [
   {
     id: "ip_url",
     points: 3,
     category: "Phishing",
     shortTitle: "Raw IP Address in URL",
     detail:
-      "The link routes directly to a numeric IP address (e.g., 192.168.x.x) instead of an official human-readable domain, bypassing standard domain trust checks.",
+      "The link routes directly to a numeric IP address (e.g., 192.168.x.x) instead of an official domain, bypassing standard domain trust checks.",
     test: (text) => /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(text),
     extract: (text) => text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || [],
   },
@@ -54,7 +27,7 @@ const RULES = [
     category: "Phishing",
     shortTitle: "High-Abuse Top-Level Domain (.xyz / .top / .tk)",
     detail:
-      "The link uses a low-cost extension (.xyz, .top, .tk, .click, .buzz) frequently used in disposable phishing campaigns.",
+      "The link uses a low-cost extension (.xyz, .top, .tk, .click, .buzz) frequently seen in disposable phishing campaigns.",
     test: (text) => /\.(xyz|top|tk|ml|ga|cf|click|buzz)(\/|\b|$)/i.test(text),
     extract: (text) =>
       text.match(/[a-z0-9.-]+\.(xyz|top|tk|ml|ga|cf|click|buzz)/gi) || [],
@@ -65,7 +38,7 @@ const RULES = [
     category: "Phishing",
     shortTitle: "Unencrypted HTTP Link (No HTTPS)",
     detail:
-      "The URL uses plain 'http://' instead of 'https://', meaning traffic is unencrypted and lacks TLS certificate validation.",
+      "The URL uses plain 'http://' instead of 'https://', meaning traffic is unencrypted and lacks TLS validation.",
     test: (text) => /\bhttp:\/\//i.test(text),
     extract: (text) => text.match(/\bhttp:\/\/[^\s]+/gi) || [],
   },
@@ -91,14 +64,14 @@ const RULES = [
     category: "Banking Scam",
     shortTitle: "Artificial Urgency / Account Block Threat",
     detail:
-      "Phrases like 'KYC expired', 'account blocked', or 'within 2 hours' manufacture panic to pressure victims into acting before verifying.",
+      "Phrases like 'urgent', 'KYC expired', 'account blocked', or 'immediately' create time pressure often used in social engineering—though legitimate alerts can occasionally trigger this rule.",
     test: (text) =>
-      /(urgent|kyc\s*expired|account\s*(will\s*be\s*)?(blocked|suspended)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/i.test(
+      /(urgent|kyc\s*(expired|update|verification|reminder)|account\s*(will\s*be\s*)?(blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/i.test(
         text
       ),
     extract: (text) =>
       text.match(
-        /(urgent|kyc\s*expired|account\s*(?:will\s*be\s*)?(?:blocked|suspended)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/gi
+        /(urgent|kyc\s*(?:expired|update|verification|reminder)|account\s*(?:will\s*be\s*)?(?:blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/gi
       ) || [],
   },
   {
@@ -107,7 +80,7 @@ const RULES = [
     category: "Banking Scam",
     shortTitle: "Suspected Brand Impersonation / Lookalike Spelling",
     detail:
-      "References to major banks or payment brands (SBI, HDFC, PayPal, NPCI) paired with suspicious subdomains or character substitutions (e.g., 'paypa1').",
+      "References to major banks or payment brands paired with lookalike terms or verify/update URL patterns.",
     test: (text) =>
       /(paypa1|sbi-kyc|hdfc-verify|verify-login|secure-update)/i.test(text),
     extract: (text) =>
@@ -117,65 +90,78 @@ const RULES = [
   },
 ];
 
+export function analyzeContent(rawText) {
+  const trimmed = (rawText || "").trim();
+  const triggered = RULES.filter((rule) => rule.test(trimmed)).map((rule) => ({
+    ...rule,
+    matches: [...new Set(rule.extract(trimmed))],
+  }));
+
+  const totalScore = triggered.reduce((sum, r) => sum + r.points, 0);
+
+  let level = "Low Risk";
+  let summary =
+    "No known rule-based red flags matched this input. Still verify the source independently before trusting it.";
+  let badgeStyle = "bg-emerald-950 text-emerald-300 border-emerald-500/50";
+  let borderStyle = "border-emerald-500/40";
+
+  if (totalScore >= 5) {
+    level = "High Risk";
+    summary = `${triggered.length} critical fraud indicators triggered (${totalScore} risk pts). Do NOT click links, share OTPs, or enter your UPI PIN until verified.`;
+    badgeStyle = "bg-rose-950 text-rose-300 border-rose-500/60";
+    borderStyle = "border-rose-500/50";
+  } else if (totalScore >= 2) {
+    level = "Medium Risk";
+    summary = `${triggered.length} suspicious pattern(s) detected (${totalScore} risk pts). Treat with caution—or request a manual review if you believe this message is legitimate.`;
+    badgeStyle = "bg-amber-950 text-amber-300 border-amber-500/60";
+    borderStyle = "border-amber-500/50";
+  }
+
+  const detectedCategory =
+    triggered.find((r) => r.category === "UPI Fraud")?.category ||
+    triggered.find((r) => r.category === "Banking Scam")?.category ||
+    "Phishing";
+
+  return {
+    scannedText: trimmed,
+    level,
+    summary,
+    badgeStyle,
+    borderStyle,
+    totalScore,
+    triggered,
+    detectedCategory,
+    scannedAt: new Date().toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  };
+}
+
 export default function Scanner({ onReportScam, darkMode = true }) {
-  const [scanMode, setScanMode] = useState("message"); // "url" | "message"
+  const [scanMode, setScanMode] = useState("message");
   const [inputText, setInputText] = useState("");
+  const [inputError, setInputError] = useState("");
   const [result, setResult] = useState(null);
 
   const runScan = (textToScan = inputText) => {
     const trimmed = textToScan.trim();
-    if (!trimmed) return;
-
-    const triggered = RULES.filter((rule) => rule.test(trimmed)).map(
-      (rule) => ({
-        ...rule,
-        matches: [...new Set(rule.extract(trimmed))],
-      })
-    );
-
-    const totalScore = triggered.reduce((sum, r) => sum + r.points, 0);
-
-    let level = "Low Risk";
-    let summary =
-      "No known rule-based red flags matched this input. Still verify the source independently before trusting it.";
-    let badgeStyle =
-      "bg-emerald-950 text-emerald-300 border-emerald-500/50";
-    let borderStyle = "border-emerald-500/40";
-
-    if (totalScore >= 5) {
-      level = "High Risk";
-      summary = `${triggered.length} critical fraud indicators triggered (${totalScore} risk pts). Do NOT click links, share OTPs, or enter your UPI PIN.`;
-      badgeStyle = "bg-rose-950 text-rose-300 border-rose-500/60";
-      borderStyle = "border-rose-500/50";
-    } else if (totalScore >= 2) {
-      level = "Medium Risk";
-      summary = `${triggered.length} suspicious pattern(s) detected (${totalScore} risk pts). Treat with caution and verify via official channels.`;
-      badgeStyle = "bg-amber-950 text-amber-300 border-amber-500/60";
-      borderStyle = "border-amber-500/50";
+    if (!trimmed) {
+      setInputError("Paste a URL, SMS, email, or UPI message before scanning.");
+      return;
     }
-
-    const detectedCategory =
-      triggered.find((r) => r.category === "UPI Fraud")?.category ||
-      triggered.find((r) => r.category === "Banking Scam")?.category ||
-      "Phishing";
-
-    setResult({
-      scannedText: trimmed,
-      level,
-      summary,
-      badgeStyle,
-      borderStyle,
-      totalScore,
-      triggered,
-      detectedCategory,
-    });
+    setInputError("");
+    setResult(analyzeContent(trimmed));
   };
 
-  const handlePresetClick = (preset) => {
-    setScanMode(preset.mode);
-    setInputText(preset.text);
-    runScan(preset.text);
-  };
+  const buildAutomatedPayload = (scanRes) => ({
+    level: scanRes.level,
+    totalScore: scanRes.totalScore,
+    triggeredRules: scanRes.triggered.map((r) => r.shortTitle),
+    scannedAt: scanRes.scannedAt,
+  });
 
   const cardSurface = darkMode
     ? "bg-[#0c1612] border-emerald-900/70 text-emerald-50"
@@ -202,12 +188,12 @@ export default function Scanner({ onReportScam, darkMode = true }) {
                 darkMode ? "text-emerald-200/75" : "text-slate-600"
               }`}
             >
-              Paste a suspicious URL, SMS alert, UPI prompt, or email to inspect
-              transparent regex and keyword risk signals.
+              Paste a URL, SMS alert, UPI prompt, or email to inspect
+              transparent rule-based indicators—and escalate false positives for
+              manual review.
             </p>
           </div>
 
-          {/* URL vs Message Mode Switch */}
           <div className="flex gap-2">
             <button
               type="button"
@@ -238,39 +224,19 @@ export default function Scanner({ onReportScam, darkMode = true }) {
           </div>
         </div>
 
-        {/* One-Click Demo Presets */}
-        <div className="space-y-2">
-          <p className="text-xs font-mono uppercase text-emerald-400">
-            Quick Demo Presets (1-Click Scan):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {SAMPLE_PRESETS.map((preset, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handlePresetClick(preset)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                  darkMode
-                    ? "bg-[#070e0b] text-emerald-200 border-emerald-800/80 hover:border-emerald-400"
-                    : "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Textarea / Input */}
+        {/* Input Box */}
         <div className="space-y-3">
           <textarea
             rows={scanMode === "url" ? 2 : 4}
             value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
+            onChange={(e) => {
+              setInputText(e.target.value);
+              if (inputError) setInputError("");
+            }}
             placeholder={
               scanMode === "url"
-                ? "Paste suspicious URL here (e.g., http://sbi-kyc.verify-login.xyz/update)..."
-                : "Paste suspicious SMS, email body, or UPI request text here..."
+                ? "Paste URL to inspect..."
+                : "Paste SMS, email, or UPI message text to inspect..."
             }
             className={`w-full rounded-xl border p-4 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
               darkMode
@@ -278,6 +244,10 @@ export default function Scanner({ onReportScam, darkMode = true }) {
                 : "bg-white border-emerald-300 text-slate-900 placeholder-slate-400"
             }`}
           />
+
+          {inputError && (
+            <p className="text-xs font-semibold text-rose-400">{inputError}</p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex gap-3">
@@ -293,6 +263,7 @@ export default function Scanner({ onReportScam, darkMode = true }) {
                   type="button"
                   onClick={() => {
                     setInputText("");
+                    setInputError("");
                     setResult(null);
                   }}
                   className={`px-4 py-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
@@ -318,31 +289,55 @@ export default function Scanner({ onReportScam, darkMode = true }) {
         <section
           className={`rounded-2xl border-2 p-6 sm:p-8 space-y-6 ${cardSurface} ${result.borderStyle}`}
         >
-          {/* PART A: SHORT VERDICT + QUICK BULLETS + MANDATORY DISCLAIMER */}
+          {/* PART A: SHORT VERDICT + QUICK BULLETS + ACTIONS + DISCLAIMER */}
           <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[11px] font-mono uppercase px-2.5 py-1 rounded bg-slate-800 text-slate-200 border border-slate-700">
+                  AUTOMATED RESULT
+                </span>
                 <span
                   className={`text-sm font-black uppercase px-4 py-1.5 rounded-full border ${result.badgeStyle}`}
                 >
                   {result.level}
                 </span>
                 <span className="text-xs font-mono px-3 py-1 rounded-lg bg-emerald-950/60 text-emerald-300 border border-emerald-800">
-                  Risk Score: {result.totalScore} pts
+                  Score: {result.totalScore} pts
                 </span>
               </div>
 
               {result.level !== "Low Risk" &&
                 typeof onReportScam === "function" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onReportScam(result.scannedText, result.detectedCategory)
-                    }
-                    className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition cursor-pointer"
-                  >
-                    🚨 Report This Scam →
-                  </button>
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReportScam(
+                          result.scannedText,
+                          result.detectedCategory,
+                          buildAutomatedPayload(result),
+                          false
+                        )
+                      }
+                      className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+                    >
+                      🚨 Report This Scam →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReportScam(
+                          result.scannedText,
+                          result.detectedCategory,
+                          buildAutomatedPayload(result),
+                          true
+                        )
+                      }
+                      className="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs sm:text-sm font-bold transition cursor-pointer"
+                    >
+                      ⚖️ Request Review (False Positive?)
+                    </button>
+                  </div>
                 )}
             </div>
 
@@ -365,7 +360,7 @@ export default function Scanner({ onReportScam, darkMode = true }) {
               </ul>
             )}
 
-            {/* Mandatory Safety Disclaimer Banner */}
+            {/* Safety & False-Positive Limitation Disclaimer */}
             <div
               className={`rounded-xl border p-4 text-xs leading-relaxed ${
                 darkMode
@@ -373,11 +368,13 @@ export default function Scanner({ onReportScam, darkMode = true }) {
                   : "bg-amber-50 border-amber-300 text-amber-950"
               }`}
             >
-              <strong>⚠️ Safety Disclaimer:</strong> Watchtower uses transparent,
-              rule-based pattern matching for educational screening and{" "}
-              <strong>cannot guarantee 100% safety</strong>. Newly registered
-              scam domains or subtle social engineering may pass basic checks—always
-              verify through official apps or helplines.
+              <strong>⚠️ Transparency & Limitations Disclaimer:</strong>{" "}
+              Watchtower uses transparent, rule-based pattern matching and{" "}
+              <strong>cannot guarantee 100% accuracy</strong>. Sophisticated
+              scams may evade basic rules, and legitimate urgent messages can
+              trigger <strong>false positives</strong>. If this flag looks
+              incorrect, use <strong>Request Review</strong> for manual human
+              verification.
             </div>
           </div>
 
