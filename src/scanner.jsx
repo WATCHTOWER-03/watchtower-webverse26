@@ -64,14 +64,14 @@ export const RULES = [
     category: "Banking Scam",
     shortTitle: "Artificial Urgency / Account Block Threat",
     detail:
-      "Phrases like 'urgent', 'KYC expired', 'account blocked', or 'immediately' create time pressure often used in social engineering—though legitimate alerts can occasionally trigger this rule.",
+      "Phrases like 'KYC expired', 'account blocked', 'Not you?', or 'block instantly' manufacture panic to pressure victims into acting before verifying.",
     test: (text) =>
-      /(urgent|kyc\s*(expired|update|verification|reminder)|account\s*(will\s*be\s*)?(blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/i.test(
+      /(urgent|kyc\s*(expired|update|verification|reminder)|account\s*(will\s*be\s*)?(blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|instantly|not\s+you\?|block\s+(now|instantly|immediately)|disconnected\s*tonight)/i.test(
         text
       ),
     extract: (text) =>
       text.match(
-        /(urgent|kyc\s*(?:expired|update|verification|reminder)|account\s*(?:will\s*be\s*)?(?:blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|disconnected\s*tonight)/gi
+        /(urgent|kyc\s*(?:expired|update|verification|reminder)|account\s*(?:will\s*be\s*)?(?:blocked|suspended|frozen)|within\s*\d+\s*hours?|immediately|instantly|not\s+you\?|block\s+(?:now|instantly|immediately)|disconnected\s*tonight)/gi
       ) || [],
   },
   {
@@ -80,21 +80,38 @@ export const RULES = [
     category: "Banking Scam",
     shortTitle: "Suspected Brand Impersonation / Lookalike Spelling",
     detail:
-      "References to major banks or payment brands paired with lookalike terms or verify/update URL patterns.",
+      "References to major banks or payment brands (SBI, HDFC, ICICI, Axis, PayPal) paired with suspicious hyphenated domains or character substitutions.",
     test: (text) =>
-      /(paypa1|sbi-kyc|hdfc-verify|verify-login|secure-update)/i.test(text),
+      /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update|https?:\/\/[^/\s]*(hdfc|sbi|icici|axis)[^/\s]*-[^/\s]*)/i.test(
+        text
+      ),
     extract: (text) =>
       text.match(
-        /(paypa1|sbi-kyc|hdfc-verify|verify-login|secure-update)/gi
+        /(paypa1|sbi-kyc|hdfc-verify|hdfc-bk|hdfc-alert|verify-login|secure-update|https?:\/\/[^/\s]*(?:hdfc|sbi|icici|axis)[^/\s]*-[^/\s]*)/gi
       ) || [],
+  },
+  {
+    id: "otp_panic_link",
+    points: 3,
+    category: "Banking Scam",
+    shortTitle: "Fake OTP / Unauthorized Transfer Panic Link",
+    detail:
+      "Scammers send fake high-value OTP/NEFT alerts with a 'Not you? Block/Cancel' link to lure victims into phishing pages. Banks never ask you to click a link to block a transaction.",
+    test: (text) =>
+      /(otp|neft|rtgs|imps|debited).*(not\s+you\?|block|cancel).*https?:\/\//is.test(
+        text
+      ),
+    extract: (text) =>
+      text.match(/(not\s+you\?|block\s+\w+|https?:\/\/[^\s]+)/gi) || [],
   },
 ];
 
 export function analyzeContent(rawText) {
   const trimmed = (rawText || "").trim();
-  const triggered = RULES.filter((rule) => rule.test(trimmed)).map((rule) => ({
+  const normalized = trimmed.replace(/\[\.\]/g, ".");
+  const triggered = RULES.filter((rule) => rule.test(normalized)).map((rule) => ({
     ...rule,
-    matches: [...new Set(rule.extract(trimmed))],
+    matches: [...new Set(rule.extract(normalized))],
   }));
 
   const totalScore = triggered.reduce((sum, r) => sum + r.points, 0);
