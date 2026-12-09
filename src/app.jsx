@@ -288,7 +288,7 @@ export default function App() {
                   : "bg-emerald-100 border-emerald-300 text-emerald-800"
               }`}
             >
-              ☢️
+              🗼
             </div>
             <div>
               <div className="flex items-center gap-2">
